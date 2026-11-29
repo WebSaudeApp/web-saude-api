@@ -92,6 +92,13 @@ describe('BuscaService', () => {
     await expect(service.situacaoIndice(1500)).resolves.toBe('disponivel');
     await expect(service.situacaoIndice(1500)).resolves.toBe('ausente');
     await expect(service.situacaoIndice(1500)).resolves.toBe('desconhecido');
+    expect(exists).toHaveBeenCalledTimes(3);
+    for (const chamada of exists.mock.calls) {
+      expect(chamada).toEqual([
+        { index: ALIAS_ESTABELECIMENTOS },
+        { requestTimeout: 1500, maxRetries: 0 },
+      ]);
+    }
   });
 
   it('fornece acesso ao cliente do Elasticsearch', () => {

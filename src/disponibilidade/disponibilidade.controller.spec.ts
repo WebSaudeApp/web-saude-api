@@ -70,7 +70,7 @@ describe('DisponibilidadeController', () => {
     });
   });
 
-  it('responde 200 degradado quando o ES está no ar mas o índice não existe (antes do es:init)', async () => {
+  it('responde 200 degradado quando o ES está no ar mas o alias de busca não existe (ES subiu depois da API)', async () => {
     const prisma = {
       isDatabaseConnected: jest.fn().mockResolvedValue(true),
     };
@@ -112,7 +112,7 @@ describe('DisponibilidadeController', () => {
     });
   });
 
-  it('passa um prazo curto às checagens do ES (não usa o timeout padrão do cliente)', async () => {
+  it('passa o prazo de 1,5 s às duas checagens do ES (não usa o timeout padrão do cliente)', async () => {
     const prisma = {
       isDatabaseConnected: jest.fn().mockResolvedValue(true),
     };
@@ -127,11 +127,34 @@ describe('DisponibilidadeController', () => {
 
     await controller.verificar();
 
-    const [prazoPing] = busca.estaDisponivel.mock.calls[0] as [number];
-    const [prazoIndice] = busca.situacaoIndice.mock.calls[0] as [number];
-    expect(prazoPing).toBeGreaterThan(0);
-    expect(prazoPing).toBeLessThanOrEqual(2000);
-    expect(prazoIndice).toBe(prazoPing);
+    expect(busca.estaDisponivel).toHaveBeenCalledWith(1500);
+    expect(busca.situacaoIndice).toHaveBeenCalledWith(1500);
+  });
+
+  it('lança 503 quando o banco e o elasticsearch estão fora ao mesmo tempo', async () => {
+    const prisma = {
+      isDatabaseConnected: jest.fn().mockResolvedValue(false),
+    };
+    const busca = {
+      estaDisponivel: jest.fn().mockResolvedValue(false),
+      situacaoIndice: jest.fn(),
+    };
+    const controller = new DisponibilidadeController(
+      prisma as unknown as PrismaService,
+      busca as unknown as BuscaService,
+    );
+
+    const promessa = controller.verificar();
+    await expect(promessa).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await expect(promessa).rejects.toMatchObject({
+      response: {
+        status: 'erro',
+        banco: 'desconectado',
+        elasticsearch: 'desconectado',
+        indiceBusca: 'desconhecido',
+      },
+    });
+    expect(busca.situacaoIndice).not.toHaveBeenCalled();
   });
 
   it('retorna mensagem api online na rota raiz', () => {

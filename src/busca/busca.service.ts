@@ -61,9 +61,11 @@ export class BuscaService implements OnModuleInit {
   }
 
   /**
-   * Situação do alias de busca: 'disponivel', 'ausente' (404: es:init não rodou) ou
-   * 'desconhecido' (timeout, 403 de chave restrita sem permissão de metadados, etc.).
-   * Só 'ausente' indica de fato que a busca por localização está indo para o fallback.
+   * Situação do alias de busca: 'disponivel' (o alias existe; não diz se o índice tem
+   * documentos), 'ausente' (404: em geral o ES subiu depois da API, que só cria índice e
+   * alias no boot quando o ES já está no ar) ou 'desconhecido' (timeout, 403 de chave
+   * restrita sem permissão de metadados, etc.). Só 'ausente' indica de fato que a busca por
+   * localização está indo para o fallback.
    */
   async situacaoIndice(
     timeoutMs?: number,

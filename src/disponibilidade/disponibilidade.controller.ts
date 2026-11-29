@@ -39,7 +39,7 @@ export class DisponibilidadeController {
       this.prisma.isDatabaseConnected(),
       this.buscaService.estaDisponivel(TIMEOUT_CHECAGEM_ES_MS),
     ]);
-    // ES no ar mas sem o índice (es:init não rodou) também é degradação: a busca por
+    // ES no ar mas sem o alias de busca (ES subiu depois da API) também é degradação: a busca por
     // localização está indo toda para o fallback. Erro/timeout/403 na checagem = 'desconhecido'.
     const indiceBusca = elasticsearchConectado
       ? await this.buscaService.situacaoIndice(TIMEOUT_CHECAGEM_ES_MS)
