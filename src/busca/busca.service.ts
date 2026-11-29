@@ -41,15 +41,46 @@ export class BuscaService implements OnModuleInit {
     }
   }
 
-  async estaDisponivel(): Promise<boolean> {
+  /**
+   * Ping no ES. Com `timeoutMs`, a chamada tem prazo próprio e não repete (o health check
+   * da hospedagem não pode esperar o timeout padrão de 30 s com retentativas).
+   */
+  async estaDisponivel(timeoutMs?: number): Promise<boolean> {
     try {
-      const resposta = await this.elasticsearchService.ping();
+      const resposta = await this.elasticsearchService.ping(
+        {},
+        timeoutMs ? { requestTimeout: timeoutMs, maxRetries: 0 } : undefined,
+      );
       return !!resposta;
     } catch (erro) {
       this.logger.warn(
         `Falha na checagem de saúde do Elasticsearch: ${String(erro)}`,
       );
       return false;
+    }
+  }
+
+  /**
+   * Situação do alias de busca: 'disponivel' (o alias existe; não diz se o índice tem
+   * documentos), 'ausente' (404: em geral o ES subiu depois da API, que só cria índice e
+   * alias no boot quando o ES já está no ar) ou 'desconhecido' (timeout, 403 de chave
+   * restrita sem permissão de metadados, etc.). Só 'ausente' indica de fato que a busca por
+   * localização está indo para o fallback.
+   */
+  async situacaoIndice(
+    timeoutMs?: number,
+  ): Promise<'disponivel' | 'ausente' | 'desconhecido'> {
+    try {
+      const existe = await this.elasticsearchService.indices.exists(
+        { index: ALIAS_ESTABELECIMENTOS },
+        timeoutMs ? { requestTimeout: timeoutMs, maxRetries: 0 } : undefined,
+      );
+      return existe ? 'disponivel' : 'ausente';
+    } catch (erro) {
+      this.logger.warn(
+        `Não foi possível verificar o índice de busca: ${erro instanceof Error ? erro.message : String(erro)}`,
+      );
+      return 'desconhecido';
     }
   }
 
