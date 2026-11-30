@@ -51,21 +51,17 @@ describe('Estabelecimentos (e2e)', () => {
     prisma = app.get(PrismaService);
     await app.init();
 
-    await prisma.tipoEstabelecimento.upsert({
-      where: { nome: 'HOSPITAL' },
-      update: {},
-      create: { nome: 'HOSPITAL' },
-    });
-    await prisma.tipoEstabelecimento.upsert({
-      where: { nome: 'CLINICA' },
-      update: {},
-      create: { nome: 'CLINICA' },
-    });
+    // Os tipos HOSPITAL e CLINICA vêm do seed da migration init: sem upsert aqui, o teste de
+    // /estabelecimentos/tipos fica vermelho se o seed sumir (QA-06 #57).
 
+    // e2e exige `docker compose up`: sem o ES, falha aqui em vez de seguir em silêncio.
     const buscaService = app.get(BuscaService);
-    if (await buscaService.estaDisponivel()) {
-      await buscaService.inicializarIndice();
+    if (!(await buscaService.estaDisponivel())) {
+      throw new Error(
+        'Elasticsearch indisponível: os e2e exigem `docker compose up -d`.',
+      );
     }
+    await buscaService.inicializarIndice();
   });
 
   afterAll(async () => {
@@ -247,6 +243,45 @@ describe('Estabelecimentos (e2e)', () => {
       .expect(200);
     expect(detail.body).toMatchObject({ notaMedia: 0, totalReviews: 0 });
 
+    // Registros chamariz: casam com o termo e falham em UM filtro cada. Sem eles, ignorar o
+    // tipo, a cidade ou a especialidade ainda dava total 1 (QA-06 #57).
+    const chamarizIds: string[] = [];
+    const criarChamariz = async (
+      tipo: string,
+      cidade: string,
+      comEspecialidade: boolean,
+    ) => {
+      const resposta = await request(app.getHttpServer())
+        .post('/estabelecimentos')
+        .send({
+          nome: `Chamariz ${tipo} ${cidade} ${suffix}`,
+          tipo,
+          endereco: {
+            cep: '50000-000',
+            logradouro: 'Rua das Flores',
+            numero: '200',
+            bairro: `Pina ${suffix}`,
+            cidade,
+            estado: 'PE',
+            latitude: -8.0476,
+            longitude: -34.877,
+          },
+        })
+        .expect(201);
+      const id = (resposta.body as Estabelecimento).id;
+      unitIds.push(id);
+      chamarizIds.push(id);
+      if (comEspecialidade) {
+        await request(app.getHttpServer())
+          .put(`/estabelecimentos/${id}/especialidades`)
+          .send({ especialidadeIds: [especialidadeId] })
+          .expect(200);
+      }
+    };
+    await criarChamariz('CLINICA', 'Recife', true); // falha só no tipo
+    await criarChamariz('HOSPITAL', 'Olinda', true); // falha só na cidade
+    await criarChamariz('HOSPITAL', 'Recife', false); // falha só na especialidade
+
     const search = await request(app.getHttpServer())
       .get('/estabelecimentos')
       .query({
@@ -262,6 +297,13 @@ describe('Estabelecimentos (e2e)', () => {
     };
     expect(searchBody.paginacao.total).toBe(1);
     expect(searchBody.dados[0].id).toBe(unit.id);
+
+    // Remove os chamarizes pela API para tirá-los também do índice do ES.
+    for (const id of chamarizIds) {
+      await request(app.getHttpServer())
+        .delete(`/estabelecimentos/${id}`)
+        .expect(200);
+    }
 
     // BE-28: Fallback relacional no PostgreSQL quando o Elasticsearch estiver indisponível
     const buscaService = app.get(BuscaService);
@@ -355,6 +397,52 @@ describe('Estabelecimentos (e2e)', () => {
       .expect(200);
     await refresh();
     expect(await buscaService.obterEstabelecimentoPorId(id)).toBeNull();
+  });
+
+  it('acha pelo termo sem acento um nome gravado com acento, no banco e no ES (RN02, QA-06 #57)', async () => {
+    const created = await request(app.getHttpServer())
+      .post('/estabelecimentos')
+      .send({
+        nome: `Clínica São Judas ${suffix}`,
+        tipo: 'CLINICA',
+        endereco: {
+          cep: '50000-000',
+          logradouro: 'Rua Acento',
+          numero: '1',
+          cidade: 'Recife',
+          estado: 'PE',
+          latitude: -8.0476,
+          longitude: -34.877,
+        },
+      })
+      .expect(201);
+    const id = (created.body as Estabelecimento).id;
+    unitIds.push(id);
+    const buscaService = app.get(BuscaService);
+    await buscaService
+      .obterCliente()
+      .indices.refresh({ index: ALIAS_ESTABELECIMENTOS });
+
+    const idsDa = async (query: Record<string, string | number>) => {
+      const resposta = await request(app.getHttpServer())
+        .get('/estabelecimentos')
+        .query(query)
+        .expect(200);
+      return (resposta.body as { dados: Estabelecimento[] }).dados.map(
+        (d) => d.id,
+      );
+    };
+
+    // Sem coordenadas a busca vai ao PostgreSQL; com coordenadas, ao Elasticsearch.
+    const termo = `clinica sao judas ${suffix}`;
+    expect(await idsDa({ termo })).toEqual([id]);
+    expect(
+      await idsDa({ termo, lat: -8.0476, lng: -34.877, raioKm: 5 }),
+    ).toEqual([id]);
+
+    await request(app.getHttpServer())
+      .delete(`/estabelecimentos/${id}`)
+      .expect(200);
   });
 
   describe('Validações HTTP da Query de Estabelecimentos (ValidationPipe - QA-06 #57)', () => {

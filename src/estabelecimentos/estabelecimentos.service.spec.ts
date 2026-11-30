@@ -417,8 +417,12 @@ describe('EstabelecimentosService', () => {
     const sql = queryRaw.mock.calls[0][0];
     const sqlTexto = sql.strings.join(' ');
 
-    // Deve usar a extensão unaccent e lower
-    expect(sqlTexto).toContain('unaccent(lower(');
+    // Deve usar a extensão unaccent e lower em CADA coluna comparada com o termo: conferir só
+    // "unaccent(lower(" em algum lugar deixava passar tirar o unaccent do nome (QA-06 #57).
+    expect(sqlTexto).toContain('strpos(unaccent(lower(e."nome")),');
+    expect(sqlTexto).toContain('strpos(unaccent(lower(a."cidade")),');
+    expect(sqlTexto).toContain('strpos(unaccent(lower(a."bairro")),');
+    expect(sqlTexto).toContain('unaccent(lower(a."cidade")) =');
     expect(sqlTexto).not.toContain('translate(');
 
     // Valores normalizados no JavaScript para NFC/sem diacríticos
@@ -460,7 +464,15 @@ describe('EstabelecimentosService', () => {
 
   describe('Sincronização no Ciclo de Vida: create, update, remove, especialidades e horários (BE-15 / QA-06)', () => {
     it('executa indexação no Elasticsearch ao criar estabelecimento (create)', async () => {
-      findUnique.mockResolvedValue(estabelecimento);
+      // O banco só conhece o id recém-criado: indexar qualquer outro id não acha o registro.
+      createEstabelecimento.mockResolvedValue({ id: 'novo-id' });
+      findUnique.mockImplementation((args) =>
+        Promise.resolve(
+          (args as { where: { id: string } }).where.id === 'novo-id'
+            ? { ...estabelecimento, id: 'novo-id' }
+            : null,
+        ),
+      );
 
       await service.create({
         nome: 'Novo Hospital',
@@ -478,9 +490,10 @@ describe('EstabelecimentosService', () => {
       });
 
       expect(createEstabelecimento).toHaveBeenCalledTimes(1);
+      expect(indexarEstabelecimento).toHaveBeenCalledTimes(1);
       expect(indexarEstabelecimento).toHaveBeenCalledWith(
         expect.objectContaining({
-          id: estabelecimento.id,
+          id: 'novo-id',
           nome: estabelecimento.nome,
         }),
       );
@@ -498,6 +511,10 @@ describe('EstabelecimentosService', () => {
         expect.objectContaining({
           id: estabelecimento.id,
         }),
+      );
+      // Banco antes do índice: indexar antes do update gravaria a versão antiga no ES.
+      expect(updateEstabelecimento.mock.invocationCallOrder[0]).toBeLessThan(
+        indexarEstabelecimento.mock.invocationCallOrder[0],
       );
     });
 
@@ -541,6 +558,10 @@ describe('EstabelecimentosService', () => {
         where: { id: estabelecimento.id },
       });
       expect(removerEstabelecimento).toHaveBeenCalledWith(estabelecimento.id);
+      // Banco antes do índice: se o delete falhar, o registro não pode sumir só da busca.
+      expect(deleteEstabelecimento.mock.invocationCallOrder[0]).toBeLessThan(
+        removerEstabelecimento.mock.invocationCallOrder[0],
+      );
     });
   });
 
@@ -1000,6 +1021,17 @@ describe('EstabelecimentosService', () => {
       expect(pagina2.dados[0].id).toBe('estabelecimento-2');
       expect(pagina2.paginacao.temMais).toBe(false);
       expect(pagina2.paginacao.pagina).toBe(2);
+
+      // O mock devolve cada página sem olhar os argumentos: sem isto, fixar pagina/limite
+      // na chamada ao ES (ex.: 1 e 20) passaria com a suíte verde (QA-06 #57).
+      expect(buscarEstabelecimentos).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ pagina: 1, limite: 1 }),
+      );
+      expect(buscarEstabelecimentos).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ pagina: 2, limite: 1 }),
+      );
     });
 
     it('sem coordenadas, a busca funciona pelo banco sem campo distanciaKm (BE-14)', async () => {

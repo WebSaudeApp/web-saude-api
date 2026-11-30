@@ -170,7 +170,9 @@ describe('Busca (e2e / Integração Elasticsearch)', () => {
     // NÃO deve estar dentro do raio de 10 km (Caruaru fica a ~120 km):
     expect(idsRetornados).not.toContain(docCaruaru.id);
 
-    // Valida que a distância calculada está presente e ordenada
+    // Valida que a distância calculada está presente e ordenada.
+    // Não fixa as posições 0 e 1: três documentos de test/paridade-busca.e2e-spec.ts, no mesmo
+    // índice, empatam a 1,72 km do Marco Zero e podem vir antes destes (CI vermelho em 26c9d1d).
     expect(resultadoRaio10Km.itens.length).toBeGreaterThanOrEqual(2);
     resultadoRaio10Km.itens.forEach((item) => {
       expect(item.distanciaKm).toBeDefined();
