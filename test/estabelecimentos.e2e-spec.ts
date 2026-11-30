@@ -403,7 +403,7 @@ describe('Estabelecimentos (e2e)', () => {
     const created = await request(app.getHttpServer())
       .post('/estabelecimentos')
       .send({
-        nome: `Clínica São Judas ${suffix}`,
+        nome: `Clínica Açaí${suffix}`,
         tipo: 'CLINICA',
         endereco: {
           cep: '50000-000',
@@ -434,7 +434,9 @@ describe('Estabelecimentos (e2e)', () => {
     };
 
     // Sem coordenadas a busca vai ao PostgreSQL; com coordenadas, ao Elasticsearch.
-    const termo = `clinica sao judas ${suffix}`;
+    // Acento e número na MESMA palavra: o ES aceita qualquer palavra do termo, e só o número
+    // já acharia o registro sem o tratamento de acento.
+    const termo = `acai${suffix}`;
     expect(await idsDa({ termo })).toEqual([id]);
     expect(
       await idsDa({ termo, lat: -8.0476, lng: -34.877, raioKm: 5 }),
