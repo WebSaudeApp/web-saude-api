@@ -82,20 +82,17 @@ describe('Estabelecimentos (e2e)', () => {
         });
       }
     }
+    // QA-07 (#58): sem skip silencioso. Um erro aqui aparece na saída; o índice da
+    // execução é apagado de qualquer jeito no globalTeardown.
     if (app) {
-      if (unitIds.length > 0) {
-        try {
-          const buscaService = app.get(BuscaService);
-          if (await buscaService.estaDisponivel()) {
-            for (const id of unitIds) {
-              await buscaService.removerEstabelecimento(id).catch(() => {});
-            }
-          }
-        } catch {
-          // ignora se buscaService não estiver acessível
+      try {
+        const buscaService = app.get(BuscaService);
+        for (const id of unitIds) {
+          await buscaService.removerEstabelecimento(id);
         }
+      } finally {
+        await app.close();
       }
-      await app.close();
     }
   });
 

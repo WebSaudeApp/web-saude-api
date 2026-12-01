@@ -99,19 +99,23 @@ describe('Busca (e2e / Integração Elasticsearch)', () => {
   }, 30000);
 
   afterAll(async () => {
-    // Limpeza dos documentos de teste
-    if (buscaService) {
-      await buscaService
-        .removerEstabelecimento(docEsperanca.id)
-        .catch(() => {});
-      await buscaService.removerEstabelecimento(docClinica.id).catch(() => {});
-      await buscaService.removerEstabelecimento(docCaruaru.id).catch(() => {});
-      await buscaService
-        .removerEstabelecimento(`teste-sinc-1-${runId}`)
-        .catch(() => {});
-    }
-    if (app) {
-      await app.close();
+    // Limpeza dos documentos de teste. QA-07 (#58): sem `.catch` silencioso (o 404 já é
+    // ignorado no serviço); o índice da execução é apagado de qualquer jeito no globalTeardown.
+    try {
+      if (buscaService) {
+        for (const id of [
+          docEsperanca.id,
+          docClinica.id,
+          docCaruaru.id,
+          `teste-sinc-1-${runId}`,
+        ]) {
+          await buscaService.removerEstabelecimento(id);
+        }
+      }
+    } finally {
+      if (app) {
+        await app.close();
+      }
     }
   });
 
