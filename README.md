@@ -452,6 +452,8 @@ npm test
 npm run test:e2e
 ```
 
+`npm run test:e2e` exige o `docker compose up -d` de pé (PostgreSQL e Elasticsearch) e **falha** sem ele: não há skip silencioso.
+
 Na FASE 7 já há:
 
 - unitários extras (tokens, redação de logs, fluxo do gestor)
