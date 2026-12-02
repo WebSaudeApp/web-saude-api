@@ -2,6 +2,7 @@ import { randomBytes } from 'crypto';
 import { carregarAmbienteDeTeste, resumirAmbiente } from './ambiente-de-teste';
 import {
   cabecalhosElasticsearch,
+  exigirNodeEnvDeTeste,
   nomesDoIndiceDaExecucao,
   urlElasticsearch,
 } from './indice-e2e';
@@ -10,6 +11,7 @@ import {
 // Os workers do Jest herdam o process.env daqui, então todos usam o mesmo índice.
 export default async function globalSetupE2e(): Promise<void> {
   const ambiente = carregarAmbienteDeTeste();
+  exigirNodeEnvDeTeste();
 
   const execucao = `${Date.now().toString(36)}${randomBytes(3).toString('hex')}`;
   const { alias, indice } = nomesDoIndiceDaExecucao(execucao);
