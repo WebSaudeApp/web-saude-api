@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="title desc">
-  <title id="title">Arquitetura da Web Saúde API</title>
+  <title id="title">Arquitetura da Web SaÃºde API</title>
   <desc id="desc">Frontend chama a API NestJS, que persiste dados no PostgreSQL via Prisma.</desc>
   <rect width="1200" height="420" fill="#f4fbf8"/>
   <text x="60" y="58" font-family="Segoe UI, system-ui, sans-serif" font-size="22" font-weight="700" fill="#0f172a">Arquitetura</text>
@@ -19,8 +19,8 @@
   <rect x="460" y="130" width="280" height="200" rx="16" fill="#fff" stroke="#e2e8f0"/>
   <rect x="548" y="156" width="104" height="72" rx="12" fill="#0f766e"/>
   <text x="600" y="198" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif" font-size="22" font-weight="700" fill="#fff">API</text>
-  <text x="600" y="276" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif" font-size="18" font-weight="700" fill="#0f172a">NestJS + JWT</text>
-  <text x="600" y="300" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif" font-size="13" fill="#64748b">regras, permissões, validação</text>
+  <text x="600" y="276" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif" font-size="18" font-weight="700" fill="#0f172a">NestJS + Elasticsearch</text>
+  <text x="600" y="300" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif" font-size="13" fill="#64748b">regras, validaÃ§Ã£o, busca</text>
 
   <path d="M754 230h52" stroke="#0f766e" stroke-width="3" stroke-linecap="round"/>
   <path d="M796 222l14 8-14 8" fill="none" stroke="#0f766e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
