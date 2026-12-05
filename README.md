@@ -6,7 +6,7 @@ Backend da plataforma **Web Saúde**: busca e consulta de unidades de saúde (ho
 
 O frontend (`web-saude-interface`) é um projeto separado. Esta API concentra autenticação, regras de negócio, permissões, validação, acesso ao banco e segurança.
 
-Documentação da API no visual da plataforma: [https://web-saude-api.onrender.com/docs](https://web-saude-api.onrender.com/docs)
+API em produção: [https://websaude.cloud/backend/](https://websaude.cloud/backend/) · Documentação: [https://websaude.cloud/backend/docs](https://websaude.cloud/backend/docs)
 
 ```
 web-saude/
@@ -39,6 +39,7 @@ Fases 1–7 prontas. 2FA e avisos in-app ficam como endurecimento futuro.
 - [Docker](#docker)
 - [O que não commitar](#o-que-não-commitar)
 - [Regras de desenvolvimento](#regras-de-desenvolvimento)
+- [Fluxo de branches](docs/gitflow.md)
 
 ---
 
@@ -337,7 +338,7 @@ Exemplo de resposta **200 OK**:
 O `/docs` **não usa Swagger UI**. É um portal no visual do Web Saúde: header, cards, papéis e login com e-mail/senha.
 
 - Local: [http://localhost:3000/docs](http://localhost:3000/docs)
-- Produção: [https://web-saude-api.onrender.com/docs](https://web-saude-api.onrender.com/docs)
+- Produção: [https://websaude.cloud/backend/docs](https://websaude.cloud/backend/docs)
 
 Arquivos: `docs-assets/index.html`, `app.css`, `app.js`. A spec OpenAPI continua em `/docs-json` para ferramentas.
 
@@ -611,6 +612,7 @@ Pode ir para o Git: código-fonte, `package.json`, `package-lock.json`, `.env.ex
 - Não ignorar erro de TypeScript.
 - Controllers magros; regras de negócio e busca nos services.
 - Lint, testes unitários e build depois de mudanças importantes.
+- Branches, commits, PRs e release seguem o [fluxo de branches](docs/gitflow.md).
 
 ---
 
