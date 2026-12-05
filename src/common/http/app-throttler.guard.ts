@@ -14,14 +14,13 @@ import {
 /**
  * AppThrottlerGuard (BE-34 #59)
  *
- * Implementa rate limiting isolado por visitante real, mesmo atrás de proxies reversos
- * (Next.js server-side proxy ou balanceador de carga da hospedagem).
+ * Rate limit por visitante atrás do proxy do front.
  *
- * Segurança contra spoofing:
- * - O IP informado no cabeçalho `x-frontend-visitor-ip` só é considerado caso a requisição
- *   venha acompanhada do segredo compartilhado (`x-frontend-proxy-secret` === FRONTEND_PROXY_SECRET).
- * - Clientes diretos sem o segredo compartilhado são rastreados exclusivamente pelo IP físico do socket
- *   (`req.socket.remoteAddress`), impedindo que invasores forjem `x-forwarded-for` para burlar o limite.
+ * - Com o segredo compartilhado (`x-frontend-proxy-secret` igual a FRONTEND_PROXY_SECRET), a
+ *   chave é o IP que o front informa em `x-frontend-visitor-ip`: exatamente um IP, que o front
+ *   deve sempre sobrescrever (FRONT-21).
+ * - Sem o segredo (ou com segredo errado), a chave é o IP da conexão. O cliente não consegue
+ *   forjá-lo, e nenhum cabeçalho dele é lido.
  */
 @Injectable()
 export class AppThrottlerGuard extends ThrottlerGuard {
@@ -40,15 +39,16 @@ export class AppThrottlerGuard extends ThrottlerGuard {
 
   private ultimoAvisoMs = 0;
 
-  /** Aceita um IP válido ou uma lista "a, b" (usa o primeiro IP válido); senão, undefined. */
+  /**
+   * Aceita exatamente um IP. Uma lista ("a, b") é recusada: se o front acrescentasse em vez de
+   * sobrescrever, o primeiro item seria o que o visitante mandou.
+   */
   private extrairIpVisitante(valor: string | undefined): string | undefined {
     if (typeof valor !== 'string') {
       return undefined;
     }
-    return valor
-      .split(',')
-      .map((parte) => parte.trim())
-      .find((parte) => isIP(parte) !== 0);
+    const ip = valor.trim();
+    return isIP(ip) !== 0 ? ip : undefined;
   }
 
   /** Segredo válido sem IP utilizável: o visitante cai no balde direto; avisa 1x por minuto. */
@@ -63,15 +63,13 @@ export class AppThrottlerGuard extends ThrottlerGuard {
     );
   }
 
-  protected async getTracker(req: Record<string, unknown>): Promise<string> {
-    await Promise.resolve();
-
+  protected getTracker(req: Record<string, unknown>): Promise<string> {
     const headers = (req.headers ?? {}) as Record<string, string | undefined>;
     const proxySecret = this.configService.get<string>('FRONTEND_PROXY_SECRET');
     const incomingSecret = headers['x-frontend-proxy-secret'];
 
     // 1. Requisição do proxy do front com segredo compartilhado: o front informa o IP do
-    //    visitante num cabeçalho PRÓPRIO, que ele sempre sobrescreve (nunca copia do cliente).
+    //    visitante num cabeçalho PRÓPRIO, que ele deve sempre sobrescrever (nunca copiar do cliente).
     //    Não usamos x-forwarded-for aqui: numa cadeia, a primeira entrada pode ter sido escrita
     //    pelo próprio visitante e as últimas são saltos internos.
     if (proxySecret && segredoConfere(incomingSecret, proxySecret)) {
@@ -79,20 +77,13 @@ export class AppThrottlerGuard extends ThrottlerGuard {
         headers['x-frontend-visitor-ip'],
       );
       if (clientIp) {
-        return `proxy:${clientIp}`;
+        return Promise.resolve(`proxy:${clientIp}`);
       }
       this.avisarIpInvalido();
     }
 
-    // 2. Conexão direta ou sem segredo de proxy válido:
-    // usa o IP da conexão (req.ip sem `trust proxy`), que o cliente não consegue forjar.
-    const socket = req.socket as { remoteAddress?: string } | undefined;
-    const directIp =
-      (typeof req.ip === 'string' && req.ip.length > 0 ? req.ip : undefined) ??
-      socket?.remoteAddress ??
-      '127.0.0.1';
-
-    return `direct:${directIp}`;
+    // 2. Conexão direta ou sem segredo válido: o IP da conexão (req.ip sem `trust proxy`).
+    return Promise.resolve(`direct:${req.ip as string}`);
   }
 }
 

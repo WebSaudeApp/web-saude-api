@@ -51,7 +51,7 @@ describe('AppThrottlerGuard (Rate limit por visitante atrás de proxy - BE-34 #5
     expect(tracker).toBe('proxy:203.0.113.195');
   });
 
-  it('usa o primeiro IP válido quando o cabeçalho do visitante chega duplicado/lista', async () => {
+  it('recusa lista no cabeçalho do visitante e usa o IP da conexão', async () => {
     guard = createGuard({
       FRONTEND_PROXY_SECRET: 'segredo-super-seguro',
       NODE_ENV: 'production',
@@ -62,14 +62,15 @@ describe('AppThrottlerGuard (Rate limit por visitante atrás de proxy - BE-34 #5
       socket: { remoteAddress: '10.0.0.1' },
       headers: {
         'x-frontend-proxy-secret': 'segredo-super-seguro',
-        'x-frontend-visitor-ip': 'lixo, 203.0.113.7, 198.51.100.9',
+        // Se o front acrescentasse em vez de sobrescrever, o primeiro IP seria o do visitante.
+        'x-frontend-visitor-ip': '198.51.100.66, 203.0.113.7',
       },
     };
 
     const tracker = await (
       guard as unknown as { getTracker: (r: unknown) => Promise<string> }
     ).getTracker(req);
-    expect(tracker).toBe('proxy:203.0.113.7');
+    expect(tracker).toBe('direct:10.0.0.1');
   });
 
   it('ignora x-forwarded-for (cadeia forjável) e IP inválido no cabeçalho do visitante', async () => {
@@ -133,21 +134,5 @@ describe('AppThrottlerGuard (Rate limit por visitante atrás de proxy - BE-34 #5
       guard as unknown as { getTracker: (r: unknown) => Promise<string> }
     ).getTracker(req);
     expect(tracker).toBe('direct:198.51.100.22');
-  });
-
-  it('faz fallback para 127.0.0.1 caso socket e req.ip não estejam definidos', async () => {
-    guard = createGuard({
-      FRONTEND_PROXY_SECRET: 'segredo-super-seguro',
-      NODE_ENV: 'production',
-    });
-
-    const req = {
-      headers: {},
-    };
-
-    const tracker = await (
-      guard as unknown as { getTracker: (r: unknown) => Promise<string> }
-    ).getTracker(req);
-    expect(tracker).toBe('direct:127.0.0.1');
   });
 });
