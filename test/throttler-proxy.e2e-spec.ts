@@ -10,17 +10,12 @@ import { BuscaService } from '../src/busca/busca.service';
 describe('ThrottlerProxy (Rate limit por visitante atrás de proxy - BE-34 #59)', () => {
   let app: INestApplication;
 
-  beforeAll(async () => {
+  // Uma app por teste: cada teste começa com os baldes vazios e não depende da ordem.
+  beforeEach(async () => {
     const configMap: Record<string, unknown> = {
       THROTTLE_LIMIT: 2,
       THROTTLE_TTL_MS: 60000,
       FRONTEND_PROXY_SECRET: 'segredo-proxy-e2e',
-      NODE_ENV: 'test',
-      SWAGGER_ENABLED: false,
-      CORS_ORIGINS: 'http://localhost:3000',
-      PORT: 3000,
-      DATABASE_URL: 'postgresql://mock:mock@localhost:5432/mock',
-      DIRECT_URL: 'postgresql://mock:mock@localhost:5432/mock',
       ELASTICSEARCH_NODE: 'http://localhost:9200',
     };
 
@@ -61,7 +56,7 @@ describe('ThrottlerProxy (Rate limit por visitante atrás de proxy - BE-34 #59)'
     await app.init();
   });
 
-  afterAll(async () => {
+  afterEach(async () => {
     if (app) {
       await app.close();
     }
@@ -98,17 +93,38 @@ describe('ThrottlerProxy (Rate limit por visitante atrás de proxy - BE-34 #59)'
       .expect(200);
   });
 
-  it('cliente direto que forja x-forwarded-for sem o segredo do proxy não escapa do rate limit', async () => {
+  it('cliente direto que varia x-frontend-visitor-ip sem o segredo não escapa do rate limit', async () => {
     const server = app.getHttpServer() as App;
 
-    // Cliente direto esgota o limite do seu IP real de conexão (127.0.0.1)
-    await request(server).get('/estabelecimentos/tipos').expect(200);
-    await request(server).get('/estabelecimentos/tipos').expect(200);
-
-    // 3ª requisição: tenta forjar x-forwarded-for para outro IP sem enviar o segredo
+    // Sem o segredo, cada requisição traz um IP de visitante diferente; a chave continua
+    // sendo o IP da conexão (127.0.0.1), então a 3ª passa do limite de 2.
+    for (const ip of ['198.51.100.1', '198.51.100.2']) {
+      await request(server)
+        .get('/estabelecimentos/tipos')
+        .set('x-frontend-visitor-ip', ip)
+        .expect(200);
+    }
     await request(server)
       .get('/estabelecimentos/tipos')
-      .set('x-forwarded-for', '8.8.8.8')
+      .set('x-frontend-visitor-ip', '198.51.100.3')
+      .expect(429);
+  });
+
+  it('cliente direto com o segredo errado também não escapa do rate limit', async () => {
+    const server = app.getHttpServer() as App;
+
+    // Com o segredo errado, o IP de visitante também é ignorado: a 3ª passa do limite de 2.
+    for (const ip of ['198.51.100.4', '198.51.100.5']) {
+      await request(server)
+        .get('/estabelecimentos/tipos')
+        .set('x-frontend-proxy-secret', 'segredo-errado')
+        .set('x-frontend-visitor-ip', ip)
+        .expect(200);
+    }
+    await request(server)
+      .get('/estabelecimentos/tipos')
+      .set('x-frontend-proxy-secret', 'segredo-errado')
+      .set('x-frontend-visitor-ip', '198.51.100.6')
       .expect(429);
   });
 });
