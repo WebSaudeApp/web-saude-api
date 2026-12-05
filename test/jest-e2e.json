@@ -5,6 +5,8 @@
   "testRegex": ".e2e-spec.ts$",
   "testTimeout": 120000,
   "setupFiles": ["<rootDir>/setup-env.ts"],
+  "globalSetup": "<rootDir>/global-setup-e2e.ts",
+  "globalTeardown": "<rootDir>/global-teardown-e2e.ts",
   "transform": {
     "^.+\\.(t|j)s$": "ts-jest"
   }

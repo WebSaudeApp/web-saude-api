@@ -257,7 +257,7 @@ A API escuta em `http://localhost:${PORT}`.
 | Método | Rota | Auth | Descrição |
 | --- | --- | --- | --- |
 | `GET` | `/` | pública | Retorna status simplificado (`{ "mensagem": "api online" }`) |
-| `GET` | `/health` | pública (fora do rate limit) | Verifica integridade do PostgreSQL e do cluster Elasticsearch |
+| `GET` | `/health` | pública (fora do rate limit) | Só o PostgreSQL decide o status HTTP: banco fora → `503` (`status: "erro"`); banco ok e Elasticsearch fora → `200` com `status: "degradado"` e `elasticsearch: "desconectado"` (a busca com localização usa o fallback no PostgreSQL); ES no ar mas sem o alias de busca (em geral, o ES subiu depois da API: no boot a própria API cria índice e alias quando o ES já está no ar) → `200` `degradado` com `indiceBusca: "ausente"`; `indiceBusca: "disponivel"` quer dizer que o alias existe, não que o índice foi carregado; checagem do índice inconclusiva (timeout ou chave sem permissão de metadados, 403) → `indiceBusca: "desconhecido"` sem degradar o status; as checagens do ES têm prazo de 1,5 s sem retentativas; tudo ok → `200` com `status: "ok"` |
 | `GET` | `/disponibilidade` | pública | Alias para `/health` |
 
 Exemplo de resposta **200 OK**:
@@ -265,7 +265,8 @@ Exemplo de resposta **200 OK**:
 {
   "status": "ok",
   "banco": "conectado",
-  "elasticsearch": "conectado"
+  "elasticsearch": "conectado",
+  "indiceBusca": "disponivel"
 }
 ```
 
@@ -327,7 +328,7 @@ Exemplo de resposta **200 OK**:
 ```
 
 > **Scroll Infinito**: O campo `temMais` (`pagina < totalPaginas`) informa diretamente ao front-end se há novas páginas para carregar.  
-> **Resiliência / Fallback**: Se o cluster Elasticsearch estiver temporariamente indisponível, a API faz fallback transparente para busca relacional no PostgreSQL.
+> **Resiliência / Fallback**: Se o cluster Elasticsearch estiver indisponível (conexão, timeout, 5xx/429 ou índice inexistente), a busca **com localização** faz fallback transparente para o PostgreSQL. Erros 400 do ES (bug de query) e erros internos não caem no fallback.
 
 ---
 
@@ -419,9 +420,17 @@ web-saude-api/
 - **ValidationPipe** — `whitelist`, `forbidNonWhitelisted`, `transform`
 - **Secrets** — somente no `.env`, nunca no código
 
-O que **nunca** deve ir para logs: senha, JWT, refresh token, código de e-mail, token de recuperação, connection string.
+### Logs sem dados de localização e busca (BE-31)
 
-Cada request autenticado ou público gera uma linha `METHOD /path status duração`. Corpos e headers sensíveis não são logados. Erros 500 vão para o logger sem stack na resposta HTTP.
+- O que **nunca** deve ir para logs: coordenadas (`lat`, `lng`), termos de busca, especialidades, senha, JWT, refresh token, código de e-mail, token de recuperação, connection string.
+- **Formato:** cada request gera uma linha `MÉTODO /rota [nomes_dos_parâmetros] status duração` (ex.: `GET /estabelecimentos [especialidade,lat,lng,termo] 200 12ms`). Entram só o molde da rota (ex.: `/estabelecimentos/:id`, sem o valor do `:id`) e os **nomes** dos parâmetros da query, em ordem alfabética; os **valores** nunca entram.
+- Só entram nomes que são identificadores (letra ou `_`, depois letras, dígitos ou `_`, até 40 caracteres). Os que não são (por exemplo, uma coordenada enviada sem `=`, como `?-8.05&-34.88`) viram um marcador com a contagem: `[?x2]`. Acima de 20 nomes válidos, o restante não entra no log.
+- Corpos e headers não são logados. Erros 5xx vão para o logger com a mesma linha (sem valores) e sem stack na resposta HTTP. Quando a busca no Elasticsearch falha, o log leva só a classe do erro, o status HTTP e o tipo do erro devolvido pelo ES (ex.: `ResponseError HTTP 404 index_not_found_exception`, ou só `ConnectionError` com o ES fora do ar), não a mensagem (que repete trechos da consulta).
+
+#### Retenção dos logs
+
+- **Teste (Render, plano gratuito):** **7 dias** no plano Hobby (gratuito), sem opção de configurar o prazo (fonte: [Render — Logs, "Retention period"](https://render.com/docs/logging), consultada em 25/11/2026). Confere com o painel: em 24/11/2026 os logs dos deploys de 01 e 02/11 já tinham expirado.
+- **Produção:** prazo de retenção a definir no checklist de deploy da BE-33 (#55).
 
 ---
 
@@ -449,9 +458,18 @@ Cada request autenticado ou público gera uma linha `METHOD /path status duraç�
 ## Testes
 
 ```bash
+# Testes unitários
 npm test
+
+# Testes E2E: sobe o PostgreSQL e o Elasticsearch locais e prepara o banco
+docker compose up -d
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/websaude DIRECT_URL=postgresql://postgres:postgres@localhost:5432/websaude npx prisma migrate deploy
 npm run test:e2e
 ```
+
+O `migrate deploy` precisa das URLs locais na frente: o Prisma lê o `.env`, e o `.env` do dia a dia aponta para o banco remoto. No PowerShell, defina antes `$env:DATABASE_URL` e `$env:DIRECT_URL` com o mesmo valor.
+
+`npm run test:e2e` exige o `docker compose up -d` de pé (PostgreSQL e Elasticsearch) e **falha** sem ele: não há skip silencioso.
 
 Na FASE 7 já há:
 
@@ -463,7 +481,30 @@ Na FASE 7 já há:
 
 2FA e notificações in-app ficam como endurecimento futuro.
 
-Variáveis mínimas para os testes estão em `test/setup-env.ts`.
+### Isolamento dos testes (QA-07)
+
+Os testes nunca escrevem no banco nem no índice de quem os roda.
+
+**De onde vêm as URLs.** O `test/ambiente-de-teste.ts` monta o ambiente nesta ordem: shell (inclui o `env` do CI), `.env.test`, `.env`, padrão local (`localhost:5432` e `localhost:9200`). O `.env.test` é opcional e fica fora do git.
+
+**A guarda** (`src/common/config/guard-test-env.ts`, chamada pelo `test/setup-env.ts` antes de cada arquivo de teste e pelo `globalSetup` antes da execução):
+
+- confere `DATABASE_URL`, `DIRECT_URL` e `ELASTICSEARCH_NODE`;
+- só aceita `localhost`, `127.0.0.1`, `::1`, `postgres` e `elasticsearch`, no hostname **e** no `host=` da query;
+- bloqueia valor que não é uma URL legível (falha fechada);
+- para rodar contra um host remoto de propósito, defina `ALLOW_REMOTE_TEST_DATABASE=true`.
+
+**Descarte ou aborto.** Uma URL remota que vem do `.env` comum é **descartada**: os testes caem no padrão local, para não travar quem acabou de clonar o projeto. Uma URL remota no shell ou no `.env.test` foi escolhida de propósito e **aborta** a execução.
+
+**Uma linha por execução** diz o banco e o Elasticsearch em uso, de onde vieram e o que foi ignorado:
+
+```
+[QA-07] Testes usando o banco localhost:5432/websaude (origem: padrão) e o Elasticsearch localhost:9200 (origem: .env). Ignorado do .env por ser remoto: DATABASE_URL (aws-0-us-west-2.pooler.supabase.com:6543/postgres).
+```
+
+**Índice por execução.** Cada `npm run test:e2e` usa um índice e um alias só dele (`estabelecimentos_e2e_<execução>`), definidos no `test/global-setup-e2e.ts`. A aplicação cria o índice no boot, e o `test/global-teardown-e2e.ts` apaga no fim, mesmo quando um teste falha no meio; se não conseguir apagar, a execução falha. As variáveis `ELASTICSEARCH_ALIAS_ESTABELECIMENTOS` e `ELASTICSEARCH_INDEX_ESTABELECIMENTOS` só valem com `NODE_ENV=test`: em produção são ignoradas.
+
+**Ids por execução.** Os e2e geram ids e nomes com um sufixo da execução, então duas execuções não colidem.
 
 ---
 

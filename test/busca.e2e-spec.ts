@@ -3,14 +3,17 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/database/prisma.service';
 import { BuscaService } from '../src/busca/busca.service';
+import { ALIAS_ESTABELECIMENTOS } from '../src/busca/constantes';
 import { DocumentoEstabelecimento } from '../src/busca/documento-estabelecimento';
 
 describe('Busca (e2e / Integração Elasticsearch)', () => {
   let app: INestApplication;
   let buscaService: BuscaService;
 
+  const runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
   const docEsperanca: DocumentoEstabelecimento = {
-    id: 'teste-es-recife-1',
+    id: `teste-es-recife-1-${runId}`,
     nome: 'Hospital Esperança Recife',
     tipo: { id: 'tipo-hosp', nome: 'HOSPITAL' },
     endereco: {
@@ -28,7 +31,7 @@ describe('Busca (e2e / Integração Elasticsearch)', () => {
   };
 
   const docClinica: DocumentoEstabelecimento = {
-    id: 'teste-es-recife-2',
+    id: `teste-es-recife-2-${runId}`,
     nome: 'Clínica de Saúde Boa Viagem',
     tipo: { id: 'tipo-clin', nome: 'CLINICA' },
     endereco: {
@@ -46,7 +49,7 @@ describe('Busca (e2e / Integração Elasticsearch)', () => {
   };
 
   const docCaruaru: DocumentoEstabelecimento = {
-    id: 'teste-es-caruaru-1',
+    id: `teste-es-caruaru-1-${runId}`,
     nome: 'Hospital Regional do Agreste',
     tipo: { id: 'tipo-hosp', nome: 'HOSPITAL' },
     endereco: {
@@ -92,18 +95,27 @@ describe('Busca (e2e / Integração Elasticsearch)', () => {
 
     // Dá refresh no índice para disponibilidade imediata das consultas
     const cliente = buscaService.obterCliente();
-    await cliente.indices.refresh({ index: 'estabelecimentos' });
+    await cliente.indices.refresh({ index: ALIAS_ESTABELECIMENTOS });
   }, 30000);
 
   afterAll(async () => {
-    // Limpeza dos documentos de teste
-    if (buscaService) {
-      await buscaService.removerEstabelecimento(docEsperanca.id);
-      await buscaService.removerEstabelecimento(docClinica.id);
-      await buscaService.removerEstabelecimento(docCaruaru.id);
-    }
-    if (app) {
-      await app.close();
+    // Limpeza dos documentos de teste. QA-07 (#58): sem `.catch` silencioso (o 404 já é
+    // ignorado no serviço); o índice da execução é apagado de qualquer jeito no globalTeardown.
+    try {
+      if (buscaService) {
+        for (const id of [
+          docEsperanca.id,
+          docClinica.id,
+          docCaruaru.id,
+          `teste-sinc-1-${runId}`,
+        ]) {
+          await buscaService.removerEstabelecimento(id);
+        }
+      }
+    } finally {
+      if (app) {
+        await app.close();
+      }
     }
   });
 
@@ -170,11 +182,28 @@ describe('Busca (e2e / Integração Elasticsearch)', () => {
     // NÃO deve estar dentro do raio de 10 km (Caruaru fica a ~120 km):
     expect(idsRetornados).not.toContain(docCaruaru.id);
 
-    // Valida que a distância calculada está presente e ordenada
-    const distancias = resultadoRaio10Km.itens.map(
-      (item) => item.distanciaKm ?? 0,
+    // Valida que a distância calculada está presente e ordenada.
+    // Não fixa as posições 0 e 1: três documentos de test/paridade-busca.e2e-spec.ts, no mesmo
+    // índice, empatam a 1,72 km do Marco Zero e podem vir antes destes (CI vermelho em 26c9d1d).
+    expect(resultadoRaio10Km.itens.length).toBeGreaterThanOrEqual(2);
+    resultadoRaio10Km.itens.forEach((item) => {
+      expect(item.distanciaKm).toBeDefined();
+      expect(typeof item.distanciaKm).toBe('number');
+    });
+    for (let i = 0; i < resultadoRaio10Km.itens.length - 1; i++) {
+      expect(resultadoRaio10Km.itens[i].distanciaKm).toBeLessThanOrEqual(
+        resultadoRaio10Km.itens[i + 1].distanciaKm!,
+      );
+    }
+    const idxEsperanca = resultadoRaio10Km.itens.findIndex(
+      (i) => i.estabelecimento.id === docEsperanca.id,
     );
-    expect(distancias[0]).toBeLessThanOrEqual(distancias[1]);
+    const idxClinica = resultadoRaio10Km.itens.findIndex(
+      (i) => i.estabelecimento.id === docClinica.id,
+    );
+    expect(idxEsperanca).toBeGreaterThanOrEqual(0);
+    expect(idxClinica).toBeGreaterThanOrEqual(0);
+    expect(idxEsperanca).toBeLessThan(idxClinica);
   });
 
   it('Critério 3 (raio reduzido): consulta com raio de 5 km devolve apenas o hospital mais próximo', async () => {
@@ -267,10 +296,10 @@ describe('Busca (e2e / Integração Elasticsearch)', () => {
     });
   });
 
-  describe('Sincronização com o Banco de Dados (BE-15)', () => {
+  describe('Indexação direta no Elasticsearch via BuscaService (não passa pelo Postgres; a propagação do CRUD é coberta em estabelecimentos.e2e-spec)', () => {
     it('cadastra/atualiza estabelecimento no índice e reflete nas buscas', async () => {
       const docNovo: DocumentoEstabelecimento = {
-        id: 'teste-sinc-1',
+        id: `teste-sinc-1-${runId}`,
         nome: 'Posto de Saúde Santo Amaro',
         tipo: { id: 'tipo-posto', nome: 'POSTO' },
         endereco: {
@@ -287,7 +316,7 @@ describe('Busca (e2e / Integração Elasticsearch)', () => {
       await buscaService.indexarEstabelecimento(docNovo);
       await buscaService
         .obterCliente()
-        .indices.refresh({ index: 'estabelecimentos' });
+        .indices.refresh({ index: ALIAS_ESTABELECIMENTOS });
 
       const busca = await buscaService.buscarEstabelecimentos({
         termo: 'Santo Amaro',
@@ -307,7 +336,7 @@ describe('Busca (e2e / Integração Elasticsearch)', () => {
       await buscaService.indexarEstabelecimento(docAtualizado);
       await buscaService
         .obterCliente()
-        .indices.refresh({ index: 'estabelecimentos' });
+        .indices.refresh({ index: ALIAS_ESTABELECIMENTOS });
 
       const buscaEditado = await buscaService.buscarEstabelecimentos({
         termo: 'Pediatria',
@@ -319,12 +348,20 @@ describe('Busca (e2e / Integração Elasticsearch)', () => {
       await buscaService.removerEstabelecimento(docNovo.id);
       await buscaService
         .obterCliente()
-        .indices.refresh({ index: 'estabelecimentos' });
+        .indices.refresh({ index: ALIAS_ESTABELECIMENTOS });
 
       const docExcluido = await buscaService.obterEstabelecimentoPorId(
         docNovo.id,
       );
       expect(docExcluido).toBeNull();
+
+      const buscaAposExclusao = await buscaService.buscarEstabelecimentos({
+        termo: 'Santo Amaro',
+      });
+      const idsAposExclusao = buscaAposExclusao.itens.map(
+        (i) => i.estabelecimento.id,
+      );
+      expect(idsAposExclusao).not.toContain(docNovo.id);
     });
   });
 });
