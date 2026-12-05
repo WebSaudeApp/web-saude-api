@@ -105,7 +105,8 @@ describe('AppThrottlerGuard (Rate limit por visitante atrás de proxy - BE-34 #5
     const req = {
       ip: '198.51.100.22',
       headers: {
-        'x-frontend-proxy-secret': 'segredo-incorreto',
+        // Mesmo tamanho do certo: o teste chega à comparação do conteúdo (timingSafeEqual).
+        'x-frontend-proxy-secret': 'segredo-super-segurX',
         'x-frontend-visitor-ip': '203.0.113.99',
       },
     };
