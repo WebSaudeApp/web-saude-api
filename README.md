@@ -176,7 +176,8 @@ Todas as variáveis abaixo são **obrigatórias**. A API não sobe se alguma est
 | `DATABASE_URL` | connection string do pooler (porta `6543`) | Prisma em runtime (modo transação / PgBouncer) |
 | `DIRECT_URL` | connection string de sessão (porta `5432`) | Prisma Migrate e DDL |
 | `THROTTLE_TTL_MS` | `60000` | Janela do rate limit, em milissegundos |
-| `THROTTLE_LIMIT` | `100` | Máximo de requisições por IP na janela |
+| `THROTTLE_LIMIT` | `100` | Máximo de requisições por visitante na janela |
+| `FRONTEND_PROXY_SECRET` | 32+ caracteres aleatórios | Segredo compartilhado com o proxy do front (BE-34). Obrigatório em produção |
 | `SWAGGER_ENABLED` | `true` | Painel em `/docs`. `true` em desenvolvimento e na Render atual |
 | `ELASTICSEARCH_NODE` | `http://localhost:9200` | URL do cluster Elasticsearch (opcional, padrão `http://localhost:9200`) |
 | `ELASTICSEARCH_USERNAME` | `elastic` | Usuário para autenticação básica no Elasticsearch (opcional) |
@@ -406,9 +407,23 @@ web-saude-api/
 
 - **Helmet** — headers HTTP
 - **CORS** — lista explícita em `CORS_ORIGINS`; `*` bloqueado em produção
-- **Rate limit** — 100 requisições / 60s por IP (ajustável). Endpoints de auth terão limite mais restrito na FASE 2
+- **Rate limit** — 100 requisições / 60s por visitante (ajustável; detalhes abaixo). Endpoints de auth terão limite mais restrito na FASE 2
+
 - **ValidationPipe** — `whitelist`, `forbidNonWhitelisted`, `transform`
 - **Secrets** — somente no `.env`, nunca no código
+
+### Rate limit por visitante (BE-34 #59)
+
+- **Topologia.** Visitante → front (servidor Next, rotas `/api/*`) → API. Quem chama a API direto, sem passar pelo front, não tem o segredo e cai no IP da conexão (abaixo).
+- **Chave do limite.** O `AppThrottlerGuard` escolhe de quem é cada requisição:
+  - com o cabeçalho `X-Frontend-Proxy-Secret` igual a `FRONTEND_PROXY_SECRET` (comparação em tempo constante), a chave é o IP que vem em `X-Frontend-Visitor-IP`, que precisa ser **exatamente um IP** (lista é recusada);
+  - sem o segredo, com segredo errado ou sem IP válido, a chave é o **IP da conexão**, que o cliente não consegue forjar. Nenhum cabeçalho do cliente (`X-Forwarded-For` incluído) é lido nesse caminho.
+  - Atrás de um proxy reverso (Nginx, balanceador, rede do Docker), o IP da conexão é o do proxy: todos os clientes diretos que chegam por ele dividem um balde. Nesse caminho, um `429` não aponta o abusador; aponta o balde coletivo.
+- **O que o front vai fazer** ([FRONT-21](https://github.com/WebSaudeApp/web-saude-interface/issues/47)). Hoje o proxy do front repassa só `Content-Type` e `Authorization`. Quando a FRONT-21 entrar, o proxy do front vai ler o IP do visitante do cabeçalho que a hospedagem dele define, em um lugar só, e **sobrescrever** `X-Frontend-Visitor-IP` com esse valor (nunca acrescentar nem copiar o do cliente), enviando junto o `X-Frontend-Proxy-Secret`.
+- **Até lá**, todas as requisições que chegam pelo mesmo proxy dividem o balde do IP dele. É o comportamento de antes deste guard.
+- **`FRONTEND_PROXY_SECRET`** é obrigatório em `NODE_ENV=production`, com no mínimo 32 caracteres: sem ele a API não sobe. Fora de produção é opcional (se definido, também precisa de 32 caracteres ou mais); sem ele, o cabeçalho do visitante é ignorado.
+- **Por que 100 por minuto.** O limite é antiabuso, não cota de uso: operadoras móveis colocam muitos usuários atrás do mesmo IP, e um limite baixo bloquearia gente de verdade. O número vai ser reavaliado com a busca por área ([FRONT-12](https://github.com/WebSaudeApp/web-saude-interface/issues/38)).
+- Limite na borda do front, IPv6 por bloco e rotação do segredo ficam para a BE-47 (#79).
 
 ### Logs sem dados de localização e busca (BE-31)
 
