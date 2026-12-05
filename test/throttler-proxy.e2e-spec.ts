@@ -1,6 +1,5 @@
 import { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
@@ -23,7 +22,6 @@ describe('ThrottlerProxy (Rate limit por visitante atrás de proxy - BE-34 #59)'
       DATABASE_URL: 'postgresql://mock:mock@localhost:5432/mock',
       DIRECT_URL: 'postgresql://mock:mock@localhost:5432/mock',
       ELASTICSEARCH_NODE: 'http://localhost:9200',
-      TRUST_PROXY: '1',
     };
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -59,9 +57,7 @@ describe('ThrottlerProxy (Rate limit por visitante atrás de proxy - BE-34 #59)'
       })
       .compile();
 
-    app = moduleFixture.createNestApplication<NestExpressApplication>();
-    // Sem proxy confiável no teste: req.ip = IP do socket, então x-forwarded-for forjado é ignorado.
-    (app as NestExpressApplication).set('trust proxy', false);
+    app = moduleFixture.createNestApplication();
     await app.init();
   });
 
