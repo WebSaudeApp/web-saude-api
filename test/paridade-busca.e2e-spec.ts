@@ -5,6 +5,7 @@ import { PrismaService } from '../src/database/prisma.service';
 import { BuscaService } from '../src/busca/busca.service';
 import { EstabelecimentosService } from '../src/estabelecimentos/estabelecimentos.service';
 import { mapearEstabelecimentoParaDocumento } from '../src/busca/documento-estabelecimento';
+import { ALIAS_ESTABELECIMENTOS } from '../src/busca/constantes';
 
 jest.setTimeout(120000);
 
@@ -13,7 +14,6 @@ describe('Paridade de Busca: PostgreSQL vs Elasticsearch (BE-30 #52)', () => {
   let prisma: PrismaService;
   let buscaService: BuscaService;
   let estabelecimentosService: EstabelecimentosService;
-  let esDisponivel = false;
 
   const prefixo = `paridade-${Date.now()}`;
   let tipoHospitalId: string;
@@ -209,18 +209,20 @@ describe('Paridade de Busca: PostgreSQL vs Elasticsearch (BE-30 #52)', () => {
     idE5 = e5.id;
     estabelecimentoIds.push(idE5);
 
-    // Checa disponibilidade do Elasticsearch
-    esDisponivel = await buscaService.estaDisponivel();
-    if (esDisponivel) {
-      await buscaService.inicializarIndice();
-      for (const id of estabelecimentoIds) {
-        const estab = await estabelecimentosService.findOne(id);
-        const doc = mapearEstabelecimentoParaDocumento(estab);
-        await buscaService.indexarEstabelecimento(doc);
-      }
-      const cliente = buscaService.obterCliente();
-      await cliente.indices.refresh({ index: 'estabelecimentos' });
+    // QA-07 (#58): sem Elasticsearch a paridade não tem o que comparar; falha alto.
+    if (!(await buscaService.estaDisponivel())) {
+      throw new Error(
+        'Elasticsearch indisponível: os e2e exigem `docker compose up -d`.',
+      );
     }
+    await buscaService.inicializarIndice();
+    for (const id of estabelecimentoIds) {
+      const estab = await estabelecimentosService.findOne(id);
+      const doc = mapearEstabelecimentoParaDocumento(estab);
+      await buscaService.indexarEstabelecimento(doc);
+    }
+    const cliente = buscaService.obterCliente();
+    await cliente.indices.refresh({ index: ALIAS_ESTABELECIMENTOS });
   });
 
   afterAll(async () => {
@@ -236,18 +238,18 @@ describe('Paridade de Busca: PostgreSQL vs Elasticsearch (BE-30 #52)', () => {
       });
     }
 
-    if (esDisponivel && buscaService) {
-      for (const id of estabelecimentoIds) {
-        try {
+    // QA-07 (#58): sem skip silencioso; o índice da execução é apagado de qualquer
+    // jeito no globalTeardown.
+    try {
+      if (buscaService) {
+        for (const id of estabelecimentoIds) {
           await buscaService.removerEstabelecimento(id);
-        } catch {
-          // ignora
         }
       }
-    }
-
-    if (app) {
-      await app.close();
+    } finally {
+      if (app) {
+        await app.close();
+      }
     }
   });
 

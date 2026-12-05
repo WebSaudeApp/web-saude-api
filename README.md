@@ -449,9 +449,16 @@ web-saude-api/
 ## Testes
 
 ```bash
+# Testes unitários
 npm test
+
+# Testes E2E: sobe o PostgreSQL e o Elasticsearch locais e prepara o banco
+docker compose up -d
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/websaude DIRECT_URL=postgresql://postgres:postgres@localhost:5432/websaude npx prisma migrate deploy
 npm run test:e2e
 ```
+
+O `migrate deploy` precisa das URLs locais na frente: o Prisma lê o `.env`, e o `.env` do dia a dia aponta para o banco remoto. No PowerShell, defina antes `$env:DATABASE_URL` e `$env:DIRECT_URL` com o mesmo valor.
 
 `npm run test:e2e` exige o `docker compose up -d` de pé (PostgreSQL e Elasticsearch) e **falha** sem ele: não há skip silencioso.
 
@@ -465,7 +472,30 @@ Na FASE 7 já há:
 
 2FA e notificações in-app ficam como endurecimento futuro.
 
-Variáveis mínimas para os testes estão em `test/setup-env.ts`.
+### Isolamento dos testes (QA-07)
+
+Os testes nunca escrevem no banco nem no índice de quem os roda.
+
+**De onde vêm as URLs.** O `test/ambiente-de-teste.ts` monta o ambiente nesta ordem: shell (inclui o `env` do CI), `.env.test`, `.env`, padrão local (`localhost:5432` e `localhost:9200`). O `.env.test` é opcional e fica fora do git.
+
+**A guarda** (`src/common/config/guard-test-env.ts`, chamada pelo `test/setup-env.ts` antes de cada arquivo de teste e pelo `globalSetup` antes da execução):
+
+- confere `DATABASE_URL`, `DIRECT_URL` e `ELASTICSEARCH_NODE`;
+- só aceita `localhost`, `127.0.0.1`, `::1`, `postgres` e `elasticsearch`, no hostname **e** no `host=` da query;
+- bloqueia valor que não é uma URL legível (falha fechada);
+- para rodar contra um host remoto de propósito, defina `ALLOW_REMOTE_TEST_DATABASE=true`.
+
+**Descarte ou aborto.** Uma URL remota que vem do `.env` comum é **descartada**: os testes caem no padrão local, para não travar quem acabou de clonar o projeto. Uma URL remota no shell ou no `.env.test` foi escolhida de propósito e **aborta** a execução.
+
+**Uma linha por execução** diz o banco e o Elasticsearch em uso, de onde vieram e o que foi ignorado:
+
+```
+[QA-07] Testes usando o banco localhost:5432/websaude (origem: padrão) e o Elasticsearch localhost:9200 (origem: .env). Ignorado do .env por ser remoto: DATABASE_URL (aws-0-us-west-2.pooler.supabase.com:6543/postgres).
+```
+
+**Índice por execução.** Cada `npm run test:e2e` usa um índice e um alias só dele (`estabelecimentos_e2e_<execução>`), definidos no `test/global-setup-e2e.ts`. A aplicação cria o índice no boot, e o `test/global-teardown-e2e.ts` apaga no fim, mesmo quando um teste falha no meio; se não conseguir apagar, a execução falha. As variáveis `ELASTICSEARCH_ALIAS_ESTABELECIMENTOS` e `ELASTICSEARCH_INDEX_ESTABELECIMENTOS` só valem com `NODE_ENV=test`: em produção são ignoradas.
+
+**Ids por execução.** Os e2e geram ids e nomes com um sufixo da execução, então duas execuções não colidem.
 
 ---
 
