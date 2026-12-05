@@ -1,48 +1,33 @@
-import { BadRequestException } from '@nestjs/common';
-import { plainToInstance } from 'class-transformer';
-import { validateSync } from 'class-validator';
 import { BuscarEstabelecimentosDto } from './buscar-estabelecimentos.dto';
 
-function validationErrors(
-  errors: ReturnType<typeof validateSync>,
+export function validarRegrasGeograficas(
+  query: Partial<BuscarEstabelecimentosDto>,
 ): Array<{ campo: string; mensagem: string }> {
-  return errors.flatMap((error) => {
-    const constraints = error.constraints
-      ? Object.entries(error.constraints)
-      : [];
-    const unknownParameter = constraints.some(
-      ([constraint]) => constraint === 'whitelistValidation',
-    );
-    const firstConstraint = constraints[0];
-    const current = constraints.length
-      ? [
-          {
-            campo: error.property,
-            mensagem: unknownParameter
-              ? 'Parâmetro não aceito.'
-              : (firstConstraint?.[1] ?? 'Valor inválido.'),
-          },
-        ]
-      : [];
-    const children = validationErrors(error.children ?? []);
-    return [...current, ...children];
-  });
-}
+  const erros: Array<{ campo: string; mensagem: string }> = [];
 
-export function parseBuscarEstabelecimentosQuery(
-  rawQuery: Record<string, unknown>,
-): BuscarEstabelecimentosDto {
-  const query = plainToInstance(BuscarEstabelecimentosDto, rawQuery);
-  const errors = validateSync(query, {
-    whitelist: true,
-    forbidNonWhitelisted: true,
-  });
-  if (errors.length > 0) {
-    throw new BadRequestException({
-      status: 400,
-      mensagem: 'Parâmetros inválidos.',
-      erros: validationErrors(errors),
+  const temLat = query.lat !== undefined && query.lat !== null;
+  const temLng = query.lng !== undefined && query.lng !== null;
+  const temRaio = query.raioKm !== undefined && query.raioKm !== null;
+
+  if (temLat && !temLng) {
+    erros.push({
+      campo: 'lng',
+      mensagem: 'Latitude e longitude devem ser enviadas juntas.',
+    });
+  } else if (!temLat && temLng) {
+    erros.push({
+      campo: 'lat',
+      mensagem: 'Latitude e longitude devem ser enviadas juntas.',
     });
   }
-  return query;
+
+  if (temRaio && (!temLat || !temLng)) {
+    erros.push({
+      campo: 'raioKm',
+      mensagem:
+        'O raio em km só pode ser informado junto com a latitude e a longitude.',
+    });
+  }
+
+  return erros;
 }
