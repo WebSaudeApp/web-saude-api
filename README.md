@@ -4,7 +4,7 @@ Backend da plataforma **Web Saúde**: busca e consulta de unidades de saúde (ho
 
 ![Capa da Web Saúde API](docs/images/capa.png)
 
-O frontend (`web-saude-interface`) é um projeto separado. Esta API concentra autenticação, regras de negócio, permissões, validação, acesso ao banco e segurança.
+O frontend (`web-saude-interface`) é um projeto separado. Esta API concentra regras de negócio, validação, acesso ao banco, busca e segurança. Ainda não há autenticação: todas as rotas são públicas.
 
 API em produção: [https://websaude.cloud/backend/](https://websaude.cloud/backend/) · Documentação: [https://websaude.cloud/backend/docs](https://websaude.cloud/backend/docs)
 
@@ -14,8 +14,7 @@ web-saude/
 └── web-saude-interface/
 ```
 
-**Versão atual:** `0.0.1` — **FASE 7 (qualidade)** concluída.  
-Fases 1–7 prontas. 2FA e avisos in-app ficam como endurecimento futuro.
+**Versão atual:** `0.0.1`. O que já funciona e o que ainda falta está em [Status da implementação](#status-da-implementação).
 
 ---
 
@@ -36,6 +35,7 @@ Fases 1–7 prontas. 2FA e avisos in-app ficam como endurecimento futuro.
 - [Segurança já configurada](#segurança-já-configurada)
 - [Scripts npm](#scripts-npm)
 - [Testes](#testes)
+- [CI](#ci)
 - [Docker](#docker)
 - [O que não commitar](#o-que-não-commitar)
 - [Regras de desenvolvimento](#regras-de-desenvolvimento)
@@ -65,9 +65,12 @@ A plataforma **Web Saúde** permite que pacientes e visitantes encontrem unidade
 | ValidationPipe global + DTOs em português | Pronto |
 | Helmet + CORS | Pronto |
 | Rate limiting (`ThrottlerModule`) | Pronto |
-| Swagger/OpenAPI + Portal customizado (`/docs`) | Pronto |
+| Swagger/OpenAPI + Portal customizado (`/docs`) | Parcial: em produção, atrás de `/backend/`, a página abre sem estilo e sem rotas, porque busca `/docs-assets` e `/docs-json` na raiz do domínio |
 | Health check operacional (`GET /health` com banco e Elasticsearch) | Pronto |
-| CI/CD no GitHub Actions | Pronto |
+| CI no GitHub Actions | Pronto |
+| Deploy | Manual, na VPS da Hostinger. Não há deploy automático |
+| Autenticação e permissões (login, JWT, papéis) | Não iniciado: todas as rotas são públicas, inclusive as de escrita |
+| Avaliações (`notaMedia`, `totalReviews`) | Não iniciado: a resposta sempre traz `0` |
 
 ---
 
@@ -167,7 +170,7 @@ npm run start:dev
 
 ## Variáveis de ambiente
 
-Todas as variáveis abaixo são **obrigatórias**. A API não sobe se alguma estiver ausente ou inválida.
+As variáveis sem "(opcional)" são **obrigatórias**: a API não sobe se alguma estiver ausente ou inválida.
 
 | Variável | Exemplo | Descrição |
 | --- | --- | --- |
@@ -178,8 +181,8 @@ Todas as variáveis abaixo são **obrigatórias**. A API não sobe se alguma est
 | `DIRECT_URL` | connection string de sessão (porta `5432`) | Prisma Migrate e DDL |
 | `THROTTLE_TTL_MS` | `60000` | Janela do rate limit, em milissegundos |
 | `THROTTLE_LIMIT` | `100` | Máximo de requisições por IP na janela |
-| `SWAGGER_ENABLED` | `true` | Painel em `/docs`. `true` em desenvolvimento e na Render atual |
-| `ELASTICSEARCH_NODE` | `http://localhost:9200` | URL do cluster Elasticsearch (opcional, padrão `http://localhost:9200`) |
+| `SWAGGER_ENABLED` | `true` | Liga o portal em `/docs` e a spec em `/docs-json` |
+| `ELASTICSEARCH_NODE` | `http://localhost:9200` | URL do cluster Elasticsearch |
 | `ELASTICSEARCH_USERNAME` | `elastic` | Usuário para autenticação básica no Elasticsearch (opcional) |
 | `ELASTICSEARCH_PASSWORD` | `sua-senha` | Senha para autenticação básica no Elasticsearch (opcional) |
 | `ELASTICSEARCH_API_KEY` | `chave-api-base64` | Chave de API para Elastic Cloud (opcional) |
@@ -226,7 +229,7 @@ Comandos:
 
 ```bash
 npx prisma generate          # gera o client
-npx prisma migrate dev       # cria migration (a partir da FASE 2)
+npx prisma migrate dev       # cria migration
 npx prisma migrate deploy    # aplica migrations em produção
 npx prisma studio            # UI local das tabelas
 ```
@@ -257,7 +260,7 @@ A API escuta em `http://localhost:${PORT}`.
 
 | Método | Rota | Auth | Descrição |
 | --- | --- | --- | --- |
-| `GET` | `/` | pública | Retorna status simplificado (`{ "mensagem": "api online" }`) |
+| `GET` | `/` | pública (fora do rate limit) | Retorna status simplificado (`{ "mensagem": "api online" }`) |
 | `GET` | `/health` | pública (fora do rate limit) | Só o PostgreSQL decide o status HTTP: banco fora → `503` (`status: "erro"`); banco ok e Elasticsearch fora → `200` com `status: "degradado"` e `elasticsearch: "desconectado"` (a busca com localização usa o fallback no PostgreSQL); ES no ar mas sem o alias de busca (em geral, o ES subiu depois da API: no boot a própria API cria índice e alias quando o ES já está no ar) → `200` `degradado` com `indiceBusca: "ausente"`; `indiceBusca: "disponivel"` quer dizer que o alias existe, não que o índice foi carregado; checagem do índice inconclusiva (timeout ou chave sem permissão de metadados, 403) → `indiceBusca: "desconhecido"` sem degradar o status; as checagens do ES têm prazo de 1,5 s sem retentativas; tudo ok → `200` com `status: "ok"` |
 | `GET` | `/disponibilidade` | pública | Alias para `/health` |
 
@@ -282,12 +285,24 @@ Exemplo de resposta **200 OK**:
 | `GET` | `/estabelecimentos/:id` | pública | Detalhes completos da unidade (endereço, horários, especialidades, fotos) |
 | `POST` | `/estabelecimentos` | pública | Cadastra novo estabelecimento de saúde |
 | `PATCH` | `/estabelecimentos/:id` | pública | Edição parcial dos dados da unidade |
-| `DELETE` | `/estabelecimentos/:id` | pública | Exclusão lógica da unidade |
+| `DELETE` | `/estabelecimentos/:id` | pública | Apaga de vez a unidade e o endereço dela, e tira a unidade do índice de busca |
 | `PUT` | `/estabelecimentos/:id/especialidades` | pública | Vincula especialidades atendidas |
 | `PUT` | `/estabelecimentos/:id/horarios` | pública | Define quadro de horários de funcionamento |
 | `POST` | `/estabelecimentos/:id/midias` | pública | Upload de fotos (JPG/PNG/WEBP até 5MB) |
 | `DELETE` | `/estabelecimentos/:id/midias/:midiaId` | pública | Remove foto associada |
-| `GET` | `/midias/:id` | pública | Detalhes de mídia específica |
+| `GET` | `/midias/:id` | pública (fora do rate limit) | Devolve o arquivo da imagem, gravado no banco |
+
+Nenhuma rota exige login: as de escrita também são públicas até a autenticação entrar.
+
+### Especialidades
+
+| Método | Rota | Auth | Descrição |
+| --- | --- | --- | --- |
+| `GET` | `/especialidades` | pública | Lista todas as especialidades |
+| `GET` | `/especialidades/:id` | pública | Detalha uma especialidade |
+| `POST` | `/especialidades` | pública | Cadastra uma especialidade |
+| `PATCH` | `/especialidades/:id` | pública | Renomeia uma especialidade |
+| `DELETE` | `/especialidades/:id` | pública | Remove uma especialidade; recusa (`409`) se ela estiver vinculada a alguma unidade |
 
 #### Parâmetros de Busca Geográfica (`GET /estabelecimentos`):
 - `termo`: texto livre em nome, cidade, bairro e especialidade (ignora acentos via `asciifolding` no ES e `unaccent` no PostgreSQL; não pesquisa logradouro e sem fuzziness).
@@ -297,7 +312,7 @@ Exemplo de resposta **200 OK**:
 - `estado`: sigla da UF (2 letras).
 - `lat` e `lng`: coordenadas de geolocalização do usuário (ex: `-5.09194`, `-42.80336`).
 - `raioKm`: raio de alcance em quilômetros (padrão `10`, máximo `50`).
-- `pagina` e `limite`: controle de paginação (padrão `1` e `20`).
+- `pagina` e `limite`: controle de paginação (padrão `1` e `20`; `limite` vai até `100`).
 
 **Formato da resposta:**
 ```json
@@ -314,8 +329,8 @@ Exemplo de resposta **200 OK**:
         "longitude": -41.46825
       },
       "distanciaKm": 1.2,
-      "notaMedia": 4.5,
-      "totalReviews": 12
+      "notaMedia": 0,
+      "totalReviews": 0
     }
   ],
   "paginacao": {
@@ -328,6 +343,7 @@ Exemplo de resposta **200 OK**:
 }
 ```
 
+> **Avaliações**: `notaMedia` e `totalReviews` ainda não têm fonte e sempre vêm `0`.  
 > **Scroll Infinito**: O campo `temMais` (`pagina < totalPaginas`) informa diretamente ao front-end se há novas páginas para carregar.  
 > **Resiliência / Fallback**: Se o cluster Elasticsearch estiver indisponível (conexão, timeout, 5xx/429 ou índice inexistente), a busca **com localização** faz fallback transparente para o PostgreSQL. Erros 400 do ES (bug de query) e erros internos não caem no fallback.
 
@@ -335,14 +351,14 @@ Exemplo de resposta **200 OK**:
 
 ## Documentação
 
-O `/docs` **não usa Swagger UI**. É um portal no visual do Web Saúde: header, cards, papéis e login com e-mail/senha.
+O `/docs` **não usa Swagger UI**. É um portal no visual do Web Saúde: header, cards e as rotas agrupadas por área. Não tem login, porque a API ainda não tem autenticação.
 
 - Local: [http://localhost:3000/docs](http://localhost:3000/docs)
-- Produção: [https://websaude.cloud/backend/docs](https://websaude.cloud/backend/docs)
+- Produção: [https://websaude.cloud/backend/docs](https://websaude.cloud/backend/docs) (hoje abre sem estilo e sem rotas: veja [Status da implementação](#status-da-implementação))
 
 Arquivos: `docs-assets/index.html`, `app.css`, `app.js`. A spec OpenAPI continua em `/docs-json` para ferramentas.
 
-Entre com a mesma conta da plataforma. Depois abra uma rota e clique em **Enviar**.
+Abra uma rota, preencha os campos e clique em **Enviar**.
 
 ![Portal de documentação Web Saúde](docs/images/portal.png)
 
@@ -355,10 +371,10 @@ Entre com a mesma conta da plataforma. Depois abra uma rota e clique em **Enviar
 Fluxo interno de cada request:
 
 ```
-Controller → DTO / Validation → Guard / Authorization → Service → Prisma → PostgreSQL
+Guard (rate limit) → ValidationPipe (DTO) → Controller → Service → Prisma (PostgreSQL) / Elasticsearch
 ```
 
-Regras de negócio ficam nos **services**, não nos controllers.
+Regras de negócio ficam nos **services**, não nos controllers. Ainda não há guard de autenticação nem de permissão.
 
 Módulos atuais:
 
@@ -369,6 +385,7 @@ Módulos atuais:
 | `database` | `PrismaService` global conectado ao PostgreSQL |
 | `disponibilidade` | Health check (`GET /health`, `GET /`, status do banco e elasticsearch) |
 | `docs` | Portal customizado de documentação da API (`/docs`) e OpenAPI (`/docs-json`) |
+| `especialidades` | Cadastro das especialidades (`/especialidades`) |
 | `estabelecimentos` | Gestão completa de unidades de saúde, busca com geolocalização, horários e mídias |
 
 ---
@@ -389,6 +406,7 @@ web-saude-api/
 │   ├── database/
 │   ├── disponibilidade/
 │   ├── docs/
+│   ├── especialidades/
 │   ├── estabelecimentos/
 │   ├── app.module.ts
 │   └── main.ts
@@ -407,7 +425,7 @@ web-saude-api/
 
 - **Helmet** — headers HTTP
 - **CORS** — lista explícita em `CORS_ORIGINS`; `*` bloqueado em produção
-- **Rate limit** — 100 requisições / 60s por IP (ajustável). Endpoints de auth terão limite mais restrito na FASE 2
+- **Rate limit** — 100 requisições / 60s por IP (ajustável)
 - **ValidationPipe** — `whitelist`, `forbidNonWhitelisted`, `transform`
 - **Secrets** — somente no `.env`, nunca no código
 
@@ -420,8 +438,8 @@ web-saude-api/
 
 #### Retenção dos logs
 
-- **Teste (Render, plano gratuito):** **7 dias** no plano Hobby (gratuito), sem opção de configurar o prazo (fonte: [Render — Logs, "Retention period"](https://render.com/docs/logging), consultada em 25/11/2026). Confere com o painel: em 24/11/2026 os logs dos deploys de 01 e 02/11 já tinham expirado.
-- **Produção:** prazo de retenção a definir no checklist de deploy da BE-33 (#55).
+- **Produção (VPS da Hostinger, Docker):** prazo de retenção a definir no checklist de deploy da BE-33 (#55).
+- **Antes, no Render (plano gratuito):** 7 dias, sem opção de configurar ([Render — Logs](https://render.com/docs/logging), consultada em 25/11/2026). O Render não é mais usado.
 
 ---
 
@@ -462,15 +480,11 @@ O `migrate deploy` precisa das URLs locais na frente: o Prisma lê o `.env`, e o
 
 `npm run test:e2e` exige o `docker compose up -d` de pé (PostgreSQL e Elasticsearch) e **falha** sem ele: não há skip silencioso.
 
-Na FASE 7 já há:
+O que já tem teste:
 
-- unitários extras (tokens, redação de logs, fluxo do gestor)
-- E2E de auth, unidades, paciente, gestor e admin
-- GitHub Actions (lint, migrate, unit, e2e, build) em todo push/PR para `main`
-- log HTTP (método, rota, status, duração) sem senha/JWT
-- dump operacional em `backups/` (`npm run backup`)
-
-2FA e notificações in-app ficam como endurecimento futuro.
+- **Unitários** (`src/**/*.spec.ts`): busca no Elasticsearch e erros dele, paginação, validação da busca e do endereço, horários e contatos, especialidades, estabelecimentos, health check, filtro de exceções, log HTTP sem valores (BE-31) e a guarda dos testes (QA-07).
+- **E2E** (`test/*.e2e-spec.ts`): estabelecimentos, busca, paridade entre Elasticsearch e PostgreSQL, health check e o índice por execução.
+- **CI:** os dois rodam no GitHub Actions (veja [CI](#ci)).
 
 ### Isolamento dos testes (QA-07)
 
@@ -499,20 +513,24 @@ Os testes nunca escrevem no banco nem no índice de quem os roda.
 
 ---
 
-## CI/CD
+## CI
 
 Workflow: `.github/workflows/ci.yml`.
 
-Em cada push e pull request para `main`:
+Em cada push para `main` ou `feat/**`, e em cada pull request para `main`:
 
-1. Sobe PostgreSQL 16
+1. Sobe PostgreSQL 16 e Elasticsearch 8.15.2
 2. `npm ci`
 3. `npm run lint:ci`
 4. `npx prisma migrate deploy`
 5. `npm test` e `npm run test:e2e`
 6. `npm run build`
 
-Deploy na Render continua por `autoDeploy` no `render.yaml`. A imagem Docker aplica `prisma migrate deploy` na subida.
+### Deploy
+
+Não há deploy automático. A produção roda numa VPS da Hostinger: API e Elasticsearch em Docker, atrás do Nginx, em [https://websaude.cloud/backend/](https://websaude.cloud/backend/). O deploy é manual; o passo a passo do primeiro deploy é o runbook da BE-33 (#55), ainda em revisão no PR #72. A imagem Docker **não** aplica migrations na subida.
+
+O `render.yaml` é da hospedagem anterior e não é mais usado.
 
 ---
 
@@ -536,8 +554,7 @@ docker compose logs -f
 docker compose down
 ```
 
-Serviços disponíveis:
-- **API NestJS**: [http://localhost:3000](http://localhost:3000)
+Serviços disponíveis (a API não está no `docker-compose.yml`: rode com `npm run start:dev`):
 - **Elasticsearch 8**: [http://localhost:9200](http://localhost:9200)
 - **Kibana (UI visual)**: [http://localhost:5601](http://localhost:5601)
 - **PostgreSQL 16**: `localhost:5432`
@@ -554,8 +571,6 @@ docker compose down
 ```
 
 Credenciais locais padrão: usuário `postgres`, senha `postgres`, banco `websaude`, porta `5432`.
-
-Redis está **comentado** no `docker-compose.yml`, reservado para cache/filas (BullMQ) em fase futura. Não subir Redis só por subir.
 
 ### Elasticsearch local e Kibana
 
@@ -594,18 +609,9 @@ docker compose up -d kibana
 
 #### Decisão de Produção para o Elasticsearch
 
-Como o **Render** (onde a API está hospedada) não fornece serviço gerenciado de Elasticsearch, foram avaliadas as seguintes opções para o ambiente de produção:
+Em produção, o Elasticsearch roda em Docker na mesma VPS da Hostinger que a API, em contêiner separado. A escolha da hospedagem é a BE-40 (#67).
 
-1. **Elastic Cloud (SaaS gerenciado da Elastic):**
-   - *Custo estimado:* ~\$16 a \$30 / mês (cluster de entrada com 1GB a 2GB RAM).
-   - *Vantagens:* Gerenciado diretamente pela Elastic, com backups, patches de segurança e alta confiabilidade automáticos.
-   - *Conexão:* HTTPS com `ELASTICSEARCH_NODE` e `ELASTICSEARCH_API_KEY` (ou Basic Auth).
-2. **Servidor VPS Próprio (Hetzner / DigitalOcean / AWS Lightsail):**
-   - *Custo estimado:* ~\$6 a \$12 / mês (instância 4GB RAM rodando Elasticsearch em Docker atrás de proxy SSL).
-   - *Vantagens:* Custo fixo previsível e maior capacidade de memória para a mesma faixa de preço.
-
-**Decisão Adotada:**
-A API NestJS é totalmente agnóstica de provedor: a conexão é configurada via `ELASTICSEARCH_NODE`, `ELASTICSEARCH_USERNAME` e `ELASTICSEARCH_PASSWORD` (ou `ELASTICSEARCH_API_KEY`). Para produção inicial, adota-se **Elastic Cloud (plano inicial)** ou **VPS dedicada com Docker**, garantindo isolamento da memória do Elasticsearch em relação ao container da API.
+A API não depende de provedor: a conexão vem de `ELASTICSEARCH_NODE`, com `ELASTICSEARCH_USERNAME` e `ELASTICSEARCH_PASSWORD` ou `ELASTICSEARCH_API_KEY` quando o cluster exige autenticação.
 
 ### Imagem da API
 
@@ -614,7 +620,7 @@ docker build -t web-saude-api .
 docker run --env-file .env -p 3000:3000 web-saude-api
 ```
 
-O `Dockerfile` usa Node 22 Alpine, instala dependências, gera o Prisma Client e compila a API.
+O `Dockerfile` usa Node 22 Alpine, instala dependências, gera o Prisma Client e compila a API. Ele não roda `prisma migrate deploy`: aplique as migrations antes de subir uma versão nova.
 
 ---
 
