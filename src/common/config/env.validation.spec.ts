@@ -32,4 +32,14 @@ describe('validate (FRONTEND_PROXY_SECRET)', () => {
   it('e opcional fora de producao', () => {
     expect(() => validate({ ...base, NODE_ENV: 'development' })).not.toThrow();
   });
+
+  it('rejeita segredo curto fora de producao, quando definido', () => {
+    expect(() =>
+      validate({
+        ...base,
+        NODE_ENV: 'development',
+        FRONTEND_PROXY_SECRET: 'curto',
+      }),
+    ).toThrow(/FRONTEND_PROXY_SECRET/);
+  });
 });
